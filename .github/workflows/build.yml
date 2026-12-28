@@ -1,4 +1,4 @@
-name: Build Inotia 2 v2
+name: Build Inotia 2 v3
 on:
   workflow_dispatch:
 permissions:
@@ -14,10 +14,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: KlugKlugTG/HyperHLE-Reborn
-          ref: 9450451241c8955c1f7860c93114995ef9d902a1
+          ref: 016eae5b338a5a8b5a1ca0c196b906db4324b2df
           submodules: recursive
           persist-credentials: false
-      - name: Add legacy storage query to HyperHLE v1.5.11
+      - name: Add legacy storage query to HyperHLE 016eae5
         shell: python
         run: |
           from pathlib import Path
@@ -40,12 +40,17 @@ jobs:
               () = msg![env; dict setObject:size_num forKey:size_key];
               let check: id = msg![env; dict objectForKey:free_key];
               let bytes: u64 = msg![env; check unsignedLongLongValue];
-              log!("Inotia v2: free bytes = {}, masked = {}", bytes, bytes & 0x8fff_ffff);
+              log!("Inotia v3: free bytes = {}, masked = {}", bytes, bytes & 0x8fff_ffff);
               let result: id = msg![env; dict copy];
               autorelease(env, result)
           }
 
           '''
+          movie = Path('src/frameworks/media_player/movie_player.rs')
+          code = movie.read_text(encoding='utf-8')
+          marker = 'log_dbg!("MPMoviePlayerController: skipping movie after normal playback notifications");'
+          assert code.count(marker) == 1
+          movie.write_text(code.replace(marker, 'log!("Inotia v3: movie skip requested");'), encoding='utf-8')
           p.write_text(src.replace(anchor, method + anchor), encoding='utf-8', newline='\n')
       - name: Prepare build tools on GitHub only
         shell: pwsh
@@ -71,9 +76,10 @@ jobs:
           mkdir -p HyperHLE_apps
           echo "Copy the IPA here before launching." > HyperHLE_apps/README.txt
           printf '%s\r\n' '@echo off' 'setlocal' 'cd /d "%~dp0" || exit /b 1' 'if not exist opengl32.dll goto missing' 'if not exist libgallium_wgl.dll goto missing' 'set "GALLIUM_DRIVER=llvmpipe"' '".\HyperHLE.exe" --gles1=gles1_on_gl2' 'pause' 'exit /b' ':missing' 'echo Copy both Mesa DLLs next to this file first.' 'pause' > Start-Inotia.cmd
+          printf '%s\r\n' '@echo off' 'setlocal' 'cd /d "%~dp0" || exit /b 1' 'if not exist opengl32.dll goto missing' 'if not exist libgallium_wgl.dll goto missing' 'set "GALLIUM_DRIVER=llvmpipe"' '".\HyperHLE.exe" --gles1=gles1_on_gl2 --skip-movie-player' 'pause' 'exit /b' ':missing' 'echo Copy both Mesa DLLs next to this file first.' 'pause' > Skip-Intro.cmd
       - uses: actions/upload-artifact@v7
         with:
-          name: Inotia2-Windows-v2
+          name: Inotia2-Windows-v3
           path: dev-scripts/HyperHLE_windows_bundle/
           if-no-files-found: error
           retention-days: 3
