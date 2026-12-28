@@ -1,0 +1,66 @@
+name: Build Inotia 2 test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "thin"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: KlugKlugTG/HyperHLE-Reborn
+          ref: 9450451241c8955c1f7860c93114995ef9d902a1
+          submodules: recursive
+          persist-credentials: false
+      - name: Add legacy storage query to HyperHLE v1.5.11
+        shell: python
+        run: |
+          from pathlib import Path
+          p = Path('src/frameworks/foundation/ns_file_manager.rs')
+          src = p.read_text(encoding='utf-8')
+          anchor = '- (id)attributesOfFileSystemForPath:(id)path'
+          if src.count(anchor) != 1 or 'fileSystemAttributesAtPath:' in src:
+              raise SystemExit('Unexpected NSFileManager source')
+          method = '''- (id)fileSystemAttributesAtPath:(id)path {
+              log!("Inotia test: legacy storage query received");
+              let error: MutPtr<id> = Ptr::null();
+              msg![env; this attributesOfFileSystemForPath:path error:error]
+          }
+
+          '''
+          p.write_text(src.replace(anchor, method + anchor), encoding='utf-8', newline='\n')
+      - name: Prepare build tools on GitHub only
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          python -m pip install cmake==3.29.6
+          "$(python -c 'import cmake; print(cmake.CMAKE_BIN_DIR)')" >> $env:GITHUB_PATH
+          curl.exe -fL --retry 4 -o boost.7z https://archives.boost.io/release/1.81.0/source/boost_1_81_0.7z
+          if ((Get-FileHash boost.7z).Hash -ne 'd7bc4e2a2aee374a8c24832cacfed1265680c1e824d09fab3e00f87508155353') { throw 'Boost verification failed' }
+          7z x -ovendor boost.7z -bso0
+          Rename-Item vendor\boost_1_81_0 boost
+      - name: Compile and bundle portable test
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff -- src/frameworks/foundation/ns_file_manager.rs
+          cmake --version
+          cargo build --release
+          cd dev-scripts
+          bash make-windows-bundle.sh ../target/release/HyperHLE.exe
+          cd HyperHLE_windows_bundle
+          mkdir -p HyperHLE_apps
+          echo "Copy the IPA here before launching." > HyperHLE_apps/README.txt
+          printf '%s\r\n' '@echo off' 'setlocal' 'cd /d "%~dp0" || exit /b 1' 'if not exist opengl32.dll goto missing' 'if not exist libgallium_wgl.dll goto missing' 'set "GALLIUM_DRIVER=llvmpipe"' '".\HyperHLE.exe" --gles1=gles1_on_gl2' 'pause' 'exit /b' ':missing' 'echo Copy both Mesa DLLs next to this file first.' 'pause' > Start-Inotia.cmd
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Inotia2-Windows-Test
+          path: dev-scripts/HyperHLE_windows_bundle/
+          if-no-files-found: error
+          retention-days: 3
