@@ -1,4 +1,4 @@
-name: Build Inotia 2 test
+name: Build Inotia 2 v2
 on:
   workflow_dispatch:
 permissions:
@@ -27,9 +27,22 @@ jobs:
           if src.count(anchor) != 1 or 'fileSystemAttributesAtPath:' in src:
               raise SystemExit('Unexpected NSFileManager source')
           method = '''- (id)fileSystemAttributesAtPath:(id)path {
-              log!("Inotia test: legacy storage query received");
-              let error: MutPtr<id> = Ptr::null();
-              msg![env; this attributesOfFileSystemForPath:path error:error]
+              let _ = path;
+              // Inotia 2 masks the returned bytes with 0x8fffffff.
+              let free: u64 = 1000 * 1024 * 1024;
+              let total: u64 = 16_000_000_000;
+              let dict: id = msg_class![env; NSMutableDictionary dictionary];
+              let free_key = get_static_str(env, NSFileSystemFreeSize);
+              let size_key = get_static_str(env, NSFileSystemSize);
+              let free_num: id = msg_class![env; NSNumber numberWithUnsignedLongLong:free];
+              let size_num: id = msg_class![env; NSNumber numberWithUnsignedLongLong:total];
+              () = msg![env; dict setObject:free_num forKey:free_key];
+              () = msg![env; dict setObject:size_num forKey:size_key];
+              let check: id = msg![env; dict objectForKey:free_key];
+              let bytes: u64 = msg![env; check unsignedLongLongValue];
+              log!("Inotia v2: free bytes = {}, masked = {}", bytes, bytes & 0x8fff_ffff);
+              let result: id = msg![env; dict copy];
+              autorelease(env, result)
           }
 
           '''
@@ -60,7 +73,7 @@ jobs:
           printf '%s\r\n' '@echo off' 'setlocal' 'cd /d "%~dp0" || exit /b 1' 'if not exist opengl32.dll goto missing' 'if not exist libgallium_wgl.dll goto missing' 'set "GALLIUM_DRIVER=llvmpipe"' '".\HyperHLE.exe" --gles1=gles1_on_gl2' 'pause' 'exit /b' ':missing' 'echo Copy both Mesa DLLs next to this file first.' 'pause' > Start-Inotia.cmd
       - uses: actions/upload-artifact@v7
         with:
-          name: Inotia2-Windows-Test
+          name: Inotia2-Windows-v2
           path: dev-scripts/HyperHLE_windows_bundle/
           if-no-files-found: error
           retention-days: 3
