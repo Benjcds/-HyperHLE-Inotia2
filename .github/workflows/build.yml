@@ -1,4 +1,4 @@
-name: Build Inotia 2 v3
+name: Build Inotia 2 v4
 on:
   workflow_dispatch:
 permissions:
@@ -40,7 +40,7 @@ jobs:
               () = msg![env; dict setObject:size_num forKey:size_key];
               let check: id = msg![env; dict objectForKey:free_key];
               let bytes: u64 = msg![env; check unsignedLongLongValue];
-              log!("Inotia v3: free bytes = {}, masked = {}", bytes, bytes & 0x8fff_ffff);
+              log!("Inotia v4: free bytes = {}, masked = {}", bytes, bytes & 0x8fff_ffff);
               let result: id = msg![env; dict copy];
               autorelease(env, result)
           }
@@ -50,7 +50,32 @@ jobs:
           code = movie.read_text(encoding='utf-8')
           marker = 'log_dbg!("MPMoviePlayerController: skipping movie after normal playback notifications");'
           assert code.count(marker) == 1
-          movie.write_text(code.replace(marker, 'log!("Inotia v3: movie skip requested");'), encoding='utf-8')
+          movie.write_text(code.replace(marker, 'log!("Inotia v4: movie skip requested");'), encoding='utf-8')
+          def change(file,old,new):
+              path = Path('src/frameworks') / file
+              text = path.read_text(encoding='utf-8')
+              assert text.count(old)==1, old
+              path.write_text(text.replace(old,new),encoding='utf-8')
+          finish = '            post_finish(env, player, reason);'
+          change('media_player/movie_player.rs',finish,finish+'''
+                      if env.options.skip_movie_player {
+                          log!("Inotia v4: movie finish callback returned");
+                          let owner = State::get(env).view_controller_players.iter()
+                              .find_map(|(&vc, &mp)| if mp == player { Some(vc) } else { None });
+                          if let Some(vc) = owner {
+                              let parent: id = msg![env; vc presentingViewController];
+                              if parent != nil {
+                                  let showing: id = msg![env; parent presentedViewController];
+                                  if showing == vc {
+                                      log!("Inotia v4: dismissing remaining movie controller");
+                                      () = msg![env; parent dismissModalViewControllerAnimated:false];
+                                  }
+                              }
+                          }
+                      }''')
+          change('uikit/ui_touch.rs','TARGETS.fetch_add(1, Ordering::Relaxed) < 12','TARGETS.fetch_add(1, Ordering::Relaxed) < 200')
+          change('uikit/ui_touch.rs','if sequence <= 12 {','if sequence <= 200 {')
+          change('opengles/eagl.rs','if matches!(n, 10 | 60 | 300 | 1800 | 3600 | 7200 | 18000 | 36000) {','if n == 10 || n % 120 == 0 {')
           p.write_text(src.replace(anchor, method + anchor), encoding='utf-8', newline='\n')
       - name: Prepare build tools on GitHub only
         shell: pwsh
@@ -76,10 +101,10 @@ jobs:
           mkdir -p HyperHLE_apps
           echo "Copy the IPA here before launching." > HyperHLE_apps/README.txt
           printf '%s\r\n' '@echo off' 'setlocal' 'cd /d "%~dp0" || exit /b 1' 'if not exist opengl32.dll goto missing' 'if not exist libgallium_wgl.dll goto missing' 'set "GALLIUM_DRIVER=llvmpipe"' '".\HyperHLE.exe" --gles1=gles1_on_gl2' 'pause' 'exit /b' ':missing' 'echo Copy both Mesa DLLs next to this file first.' 'pause' > Start-Inotia.cmd
-          printf '%s\r\n' '@echo off' 'setlocal' 'cd /d "%~dp0" || exit /b 1' 'if not exist opengl32.dll goto missing' 'if not exist libgallium_wgl.dll goto missing' 'set "GALLIUM_DRIVER=llvmpipe"' '".\HyperHLE.exe" --gles1=gles1_on_gl2 --skip-movie-player' 'pause' 'exit /b' ':missing' 'echo Copy both Mesa DLLs next to this file first.' 'pause' > Skip-Intro.cmd
+          printf '%s\r\n' '@echo off' 'setlocal' 'cd /d "%~dp0" || exit /b 1' 'if not exist opengl32.dll goto missing' 'if not exist libgallium_wgl.dll goto missing' 'set "GALLIUM_DRIVER=llvmpipe"' 'set "TOUCHHLE_TRACE_TOUCHES=1"' '".\HyperHLE.exe" --gles1=gles1_on_gl2 --skip-movie-player --no-fix-movie-player > "Inotia-v4.log" 2>&1' 'echo Session ended. See Inotia-v4.log in this folder.' 'pause' 'exit /b' ':missing' 'echo Copy both Mesa DLLs next to this file first.' 'pause' > Skip-Intro.cmd
       - uses: actions/upload-artifact@v7
         with:
-          name: Inotia2-Windows-v3
+          name: Inotia2-Windows-v4
           path: dev-scripts/HyperHLE_windows_bundle/
           if-no-files-found: error
           retention-days: 3
